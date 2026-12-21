@@ -188,14 +188,10 @@ pub struct RunArgs {
     #[arg(short, long)]
     pub quiet: bool,
 
-    // Handler: executor::run_path_transitions and run_path_check_only
-    // skip their explicit `drop(temp_dir)` under `keep_temp`, but the
-    // TempDir still drops at the end of the step, which removes the
-    // directory.
-    /// Accepted but does not keep temp directories
-    ///
-    /// This version removes each temp directory after the run and prints no path, even with
-    /// `--keep-temp`.
+    // Handler: executor::finish_temp_dir, called by run_path_transitions
+    // and run_path_check_only, calls TempDir::keep under `keep_temp` and
+    // prints the kept path to stderr.
+    /// Keep temp directories after run and print their paths to stderr
     #[arg(long)]
     pub keep_temp: bool,
 

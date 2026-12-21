@@ -71,9 +71,7 @@ The run prints the same output with or without `--quiet` (`-q`).
 
 #### `--keep-temp`
 
-Accepted but does not keep temp directories
-
-This version removes each temp directory after the run and prints no path, even with `--keep-temp`.
+Keep temp directories after run and print their paths to stderr
 
 **Default:** `false`
 

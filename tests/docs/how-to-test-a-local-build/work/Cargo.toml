@@ -1,0 +1,11 @@
+[package]
+name = "my-tool"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "my-tool"
+path = "src/main.rs"
+
+[workspace]
