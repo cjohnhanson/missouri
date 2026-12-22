@@ -4,7 +4,12 @@ use camino::Utf8PathBuf;
 use serde::Deserialize;
 
 /// Top-level missouri.yml structure for a state.
+///
+/// Every type in this file, the network config included, refuses an
+/// unknown key, so a misspelled key in missouri.yml fails the parse
+/// instead of dropping the check it meant to add.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StateConfig {
     /// Environment variables for this state.
     #[serde(default)]
@@ -33,7 +38,7 @@ pub struct StateConfig {
 /// recorded responses back through mitmdump. `Record` starts mitmdump in
 /// record mode and saves the captured flow.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
+#[serde(try_from = "RawNetworkConfig")]
 pub enum NetworkConfig {
     /// Replay a flow file that a previous run recorded.
     /// `hosts` lists the hostnames to intercept. Each hostname gets an
@@ -41,15 +46,43 @@ pub enum NetworkConfig {
     /// the process under test can resolve it.
     Replay {
         replay: Utf8PathBuf,
-        #[serde(default)]
         hosts: Vec<String>,
     },
     /// Record traffic during this transition.
     Record { record: bool },
 }
 
+/// The `network:` mapping as written. A strict struct names an
+/// unknown key in its error, which an untagged enum cannot.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNetworkConfig {
+    replay: Option<Utf8PathBuf>,
+    hosts: Option<Vec<String>>,
+    record: Option<bool>,
+}
+
+impl TryFrom<RawNetworkConfig> for NetworkConfig {
+    type Error = String;
+
+    fn try_from(raw: RawNetworkConfig) -> Result<Self, String> {
+        match (raw.replay, raw.hosts, raw.record) {
+            (Some(replay), hosts, None) => Ok(NetworkConfig::Replay {
+                replay,
+                hosts: hosts.unwrap_or_default(),
+            }),
+            (None, None, Some(record)) => Ok(NetworkConfig::Record { record }),
+            (None, None, None) => {
+                Err("missing `replay` or `record`; add `replay`, or use `record` alone".into())
+            }
+            _ => Err("use `record` alone, or `replay` with optional `hosts`".into()),
+        }
+    }
+}
+
 /// Override comparison for a specific network request path pattern.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NetworkComparatorConfig {
     /// URL path pattern (e.g. `"api.anthropic.com/v1/messages"` or `"*.googleapis.com/**"`).
     pub path: String,
@@ -64,6 +97,7 @@ pub struct NetworkComparatorConfig {
 
 /// A background service to run during a transition or assertion.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
     /// Command to start the service.
     pub command: String,
@@ -85,6 +119,7 @@ pub struct ServiceConfig {
 
 /// A transition from one state to another.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransitionConfig {
     /// Optional human-readable label.
     pub name: Option<String>,
@@ -122,6 +157,7 @@ pub struct TransitionConfig {
 
 /// Comparison overrides for a transition.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ComparatorsConfig {
     /// File/directory comparison overrides.
     #[serde(default)]
@@ -138,6 +174,7 @@ pub struct ComparatorsConfig {
 
 /// Override comparison for a specific file or directory.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FileComparatorConfig {
     /// Relative path (trailing `/` means directory subtree).
     pub path: Utf8PathBuf,
@@ -152,6 +189,7 @@ pub struct FileComparatorConfig {
 
 /// Override comparison for a specific environment variable.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnvComparatorConfig {
     /// Environment variable name.
     pub name: String,
@@ -171,6 +209,7 @@ pub struct EnvComparatorConfig {
 /// shell command. An agent assertion starts an agent eval from a markdown
 /// file in the config directory.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssertionConfig {
     /// Optional human-readable label.
     pub name: Option<String>,
@@ -205,6 +244,7 @@ pub struct AssertionConfig {
 
 /// Project-level missouri.yml structure (at the root config dir).
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectConfig {
     /// Directory containing test states (relative to this config file).
     /// When set, state discovery starts from this directory instead of
@@ -240,6 +280,7 @@ pub struct ProjectConfig {
 
 /// A setup command that runs before test execution.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetupCommandConfig {
     /// Optional human-readable label.
     pub name: Option<String>,
@@ -839,5 +880,131 @@ transitions:
 "#;
         let config = parse_config(yaml).unwrap();
         assert!(config.transitions[0].doc.is_none());
+    }
+
+    /// A misspelled key used to be dropped without a word. A state with
+    /// `assertion:` then ran no assertion and passed.
+    #[test]
+    fn a_misspelled_state_key_is_refused() {
+        let yaml = r#"
+assertion:
+  - command: "false"
+"#;
+        let err = parse_config(yaml).unwrap_err().to_string();
+        assert!(err.contains("assertion"), "{err}");
+    }
+
+    #[test]
+    fn a_misspelled_transition_key_is_refused() {
+        let yaml = r#"
+transitions:
+  - command: "echo hi"
+    target: "../next"
+    stout: "hi\n"
+"#;
+        let err = parse_config(yaml).unwrap_err().to_string();
+        assert!(err.contains("stout"), "{err}");
+    }
+
+    #[test]
+    fn a_misspelled_assertion_key_is_refused() {
+        let yaml = r#"
+assertions:
+  - command: "echo hi"
+    stdot: "hi\n"
+"#;
+        let err = parse_config(yaml).unwrap_err().to_string();
+        assert!(err.contains("stdot"), "{err}");
+    }
+
+    #[test]
+    fn a_misspelled_project_key_is_refused() {
+        let err = parse_project_config("pakages: [jq]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("pakages"), "{err}");
+    }
+
+    /// A state file with one transition that holds `extra` under the
+    /// transition's keys. The parse must fail and name `bad`.
+    fn refuses_in_transition(extra: &str, bad: &str) {
+        let yaml =
+            format!("transitions:\n  - command: \"echo hi\"\n    target: \"../next\"\n{extra}");
+        let err = parse_config(&yaml).expect_err(bad).to_string();
+        assert!(err.contains(bad), "{err}");
+    }
+
+    #[test]
+    fn a_misspelled_network_key_is_refused() {
+        refuses_in_transition(
+            "    network:\n      replay: flows/x.flow\n      hostz: [api.example.com]\n",
+            "hostz",
+        );
+    }
+
+    #[test]
+    fn a_record_network_with_a_replay_key_is_refused() {
+        refuses_in_transition(
+            "    network:\n      record: true\n      hosts: [api.example.com]\n",
+            "use `record` alone",
+        );
+    }
+
+    #[test]
+    fn a_network_with_both_replay_and_record_is_refused() {
+        refuses_in_transition(
+            "    network:\n      replay: flows/x.flow\n      record: true\n",
+            "use `record` alone",
+        );
+    }
+
+    #[test]
+    fn an_empty_network_is_refused() {
+        refuses_in_transition("    network: {}\n", "missing `replay` or `record`");
+    }
+
+    #[test]
+    fn a_misspelled_service_key_is_refused() {
+        refuses_in_transition(
+            "    services:\n      - command: \"sleep 1\"\n        redy: \"true\"\n",
+            "redy",
+        );
+    }
+
+    #[test]
+    fn a_misspelled_comparators_key_is_refused() {
+        refuses_in_transition("    comparators:\n      filez: []\n", "filez");
+    }
+
+    #[test]
+    fn a_misspelled_file_comparator_key_is_refused() {
+        refuses_in_transition(
+            "    comparators:\n      files:\n        - path: out.txt\n          ignor: true\n",
+            "ignor",
+        );
+    }
+
+    #[test]
+    fn a_misspelled_env_comparator_key_is_refused() {
+        refuses_in_transition(
+            "    comparators:\n      env:\n        - name: HOME\n          ignor: true\n",
+            "ignor",
+        );
+    }
+
+    #[test]
+    fn a_misspelled_network_comparator_key_is_refused() {
+        refuses_in_transition(
+            "    comparators:\n      network:\n        - path: \"api.example.com/**\"\n          ignor: true\n",
+            "ignor",
+        );
+    }
+
+    #[test]
+    fn a_misspelled_setup_key_is_refused() {
+        let err = parse_project_config("setup:\n  - command: \"true\"\n    shel: false\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("shel"), "{err}");
     }
 }
