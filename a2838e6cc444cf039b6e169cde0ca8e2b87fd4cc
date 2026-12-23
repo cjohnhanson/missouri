@@ -1,0 +1,5 @@
+signoff[review-tests] PASS a2838e6 not applicable to code: the diff adds one issue file under .tisket only; the reproduction ran in a temporary directory with a temporary HOME
+signoff[review-docs] PASS a2838e6 read the issue: it states the problem first, gives steps and a testable acceptance list, and a diff grep finds no employer name, home path, session link or assistant credit; minor: it does not say that --from also appends a transition to the outside state missouri.yml
+signoff[review-code] PASS a2838e6 checked against origin/main a7f4606: add_state still joins name and --from onto the root unchecked, and state add ../x created x beside the project, then state add inner --from ../x copied from it; tisket check reports no problems
+signoff[review-deps] PASS a2838e6 not applicable: no manifest, lockfile or dependency change; the diff adds only a markdown issue file under .tisket
+signoff[review-usability] PASS a2838e6 not applicable to behavior: no program change; the issue names the command, the observed result and the expected refusal for a reader who did not see the review
