@@ -1,0 +1,3 @@
+transitions:
+  - command: "printf 'Input: note.txt. Run: my-tool note.txt. Success: output.txt exists.\n' > instructions.txt"
+    target: ../built

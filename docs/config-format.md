@@ -1,322 +1,209 @@
 <!-- metadata
-title: "missouri configuration format"
-description: "The missouri.yml fields, comparators, services, ignore file, bin directory, sandbox, and state graph model"
+title: "Configuration reference"
+description: "Configuration fields, paths, defaults, and limits"
 type: reference
 -->
 
-# missouri configuration format
+# Configuration reference
 
-Missouri uses YAML config files named `missouri.yml`. There are two levels. The project-level config has one file per project root. The state-level config has one file per state directory.
+missouri reads YAML files named `missouri.yml`. An empty file or `{}` is valid. Replace `{}` before adding fields. Add items to an existing list rather than repeating its key; duplicate keys are errors. Unknown configuration keys are errors.
 
-## Config file locations
+## Locations and precedence
 
-Missouri loads the project-level config from the first file it finds, in this order:
+The project root is the directory selected for the command, with `-d` where available. Project configuration uses the first existing file:
 
-1. `<root>/missouri.yml`, the root-level config. It can include `test_dir`.
-2. `<root>/<config_dir>/missouri.yml`, the config-dir-level config.
+1. `<root>/missouri.yml`
+2. `<root>/.missouri/missouri.yml`
 
-The root-level file wins when both files exist.
+A state requires `<state>/.missouri/missouri.yml`; `<state>/missouri.yml` does not define a state. `--config-dir` replaces `.missouri` everywhere, including helper, ignore, evaluation, and recording paths. Discovery walks subdirectories and skips hidden directories. The project configuration is not a state.
 
-The state-level config lives at `<state_dir>/<config_dir>/missouri.yml`.
+## Project fields
 
-## Project-level `missouri.yml`
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `test_dir` | string | project root | Directory to search for states, relative to the project root, including when configuration is under `.missouri/`. |
+| `env` | string-to-string map | `{}` | Variables inherited by states and setup. |
+| `setup` | list | `[]` | Ordered [setup commands](#setup-commands). |
+| `packages` | string list | `[]` | Packages from nixpkgs. |
+| `members` | string list | `[]` | Member suite directories relative to the root. |
+| `docker` | boolean | `false` | Container execution for transitions; takes precedence over packages. |
+| `docker_image` | string | `debian:bookworm-slim` | Container image when Docker mode is active. |
 
-```yaml
-# The directory that holds the test states, relative to this config file.
-# When set, state discovery starts here instead of at the project root.
-test_dir: tests/smoke
+### Setup commands
 
-# Environment variables that every state inherits.
-# A state-level variable of the same name overrides the value here.
-env:
-  RUST_BACKTRACE: "1"
-  APP_ENV: test
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `command` | string | required | Command to execute. |
+| `name` | string | `setup[N]` | Display label; `N` starts at zero. |
+| `shell` | boolean | `true` | Execute through `sh -c`. |
 
-# Commands that run in order before any test path.
-# Execution stops at the first failure.
-setup:
-  - name: "build project"        # optional label
-    command: "cargo build --release"
-    shell: true                   # default: true
-  - command: "db-seed"
-    shell: false
+Setup runs once before paths, in the project root, on the host, with project `env`. Failure stops the run with exit 1. Setup also runs with `--check-only` and `--no-check`. A build does not itself put its output on PATH; see [local builds](how-to-test-a-local-build.md).
 
-# Nixpkgs packages for transition, assertion, and comparator commands.
-# Commands use the environment from one warm-up `nix shell`.
-# If missouri cannot read that environment, each command runs inside its own `nix shell`.
-packages:
-  - python3
-  - uv
-  - git
+For setup, transitions, assertions, and services, `shell: false` splits the command on whitespace. Quotes remain literal characters; shell expansion and redirection do not occur.
 
-# Workspace mode: a list of member directories.
-# When set, `missouri run` runs each member on its own.
-members:
-  - my-tool/tests/missouri
-  - other-tool/tests/missouri
-```
+## State fields
 
-### Fields
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `env` | string-to-string map | `{}` | Overrides project variables with the same names. |
+| `transitions` | list | `[]` | Outgoing [transitions](#transitions). |
+| `assertions` | list | `[]` | State [assertions](#assertions). |
+| `entrypoint` | boolean | `false` | Starts paths here and ends paths arriving here. |
+| `doc` | string | absent | Description used by `missouri docgen`. |
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `test_dir` | string | (none) | Start state discovery in this subdirectory. |
-| `env` | map<string, string> | `{}` | Project-level environment variables. |
-| `setup` | list of [SetupCommand](#setupcommand) | `[]` | Commands to run before the test paths. |
-| `packages` | list of string | `[]` | Nixpkgs packages for the sandbox. |
-| `members` | list of string | `[]` | Workspace member directories. |
-| `docker` | bool | `false` | Run every transition inside a Docker container with no network access. It overrides `packages`. An assertion, a comparator, and a service run on the host, so missouri refuses each under `docker: true`. |
-| `docker_image` | string | `debian:bookworm-slim` | The image the containers run. Requires `docker: true`. |
+Roots have no incoming transitions. Paths start from roots and explicit entrypoints, then follow transitions without revisiting a state. An entrypoint on a root duplicates its path; a middle entrypoint splits a chain and starts the next path from the saved fixture. Path numbering can vary when there are multiple entrypoints.
 
-### SetupCommand
+A terminal state has no outgoing transitions and ends the path. It can still have assertions.
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | auto-generated (`setup[N]`) | A label for the output. |
-| `command` | string | **required** | The command to run. |
-| `shell` | bool | `true` | Run the command through `sh -c`. When false, missouri splits the command on whitespace and runs it directly. |
+Transitions to the current state or another state already on the path do not run, although validation counts them. An isolated assertion state does not run, even with `entrypoint: true`. A state on no path is skipped without a message; these skipped checks do not prevent exit 0. If every state has an incoming transition, the graph fails with `no entry points found`, exit 2.
 
-## State-level `missouri.yml`
+`missouri list` shows the paths that run. `state add` creates states under the project root even when `test_dir` is set. `state add --from` appends its placeholder at the end of the source configuration; a final `assertions` list can absorb it and become invalid.
 
-```yaml
-# Environment variables for this state.
-# Missouri merges these over the project-level env.
-# A state variable of the same name wins.
-env:
-  DB_URL: "postgres://localhost/test"
+## Transitions
 
-# Transitions out of this state.
-transitions:
-  - name: "build"                 # optional label
-    command: "make build"
-    target: "../built"            # relative path to the target state directory
-    shell: true                   # default: true
-    stdout: "expected stdout\n"   # optional exact-match assertion
-    stderr: ""                    # optional exact-match assertion
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `command` | string | required | Command executed in the path's temporary directory. |
+| `target` | string | required | Target state path relative to the source state. |
+| `name` | string | `statename[N]` | Display label. |
+| `shell` | boolean | `true` | Execute through `sh -c`. |
+| `stdout`, `stderr` | string | unchecked | Exact output, including newlines. |
+| `comparators` | mapping | absent | File and environment comparison overrides. |
+| `services` | list | `[]` | Background [services](#services). |
+| `network` | mapping | absent | Interception configuration; see [limitations](#unsupported-settings). |
+| `doc` | string | absent | Description used by `missouri docgen`. |
 
-    # Background services (see Services section)
-    services:
-      - command: "my-server --port 0"
+A target can cross directory levels, such as `../../other-suite/after`. It must resolve to a state found during discovery.
 
-    # Network interception (see Network section)
-    network:
-      replay: recordings/worker.flow
+A non-zero command exit fails the path even if files match. `--no-check` skips assertions and still compares files and transition output. A chain continues in the same temporary directory after comparison; the saved intermediate state is not recopied.
 
-    # Comparison overrides (see Comparators section)
-    comparators:
-      files:
-        - path: "dist/manifest.json"
-          command: "compare-json"
-        - path: "logs/"
-          ignore: true
-      env:
-        - name: BUILD_TIMESTAMP
-          ignore: true
-      network:
-        - path: "api.example.com/v1/*"
-          command: "compare-api"
-        - path: "*.googleapis.com/**"
-          ignore: true
+## Assertions
 
-# Assertions to verify properties of this state.
-assertions:
-  - name: "check output"         # optional label
-    command: "echo hello"
-    shell: true                   # default: true
-    stdout: "hello\n"            # optional exact-match
-    stderr: ""                   # optional exact-match
-    should_fail: false           # default: false
-    services:                    # optional background services
-      - command: "my-server --port 0"
-```
+Set one of `command` or `agent`.
 
-An empty config (`{}`) is valid. It declares a terminal state with no outgoing transitions and no assertions.
+`shell`, `stdout`, `stderr`, and `should_fail` apply only to command assertions.
 
-### Fields
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | generated | Display label. |
+| `command` | string | absent | Command assertion. |
+| `agent` | string | absent | Name of `<state>/.missouri/<name>.md`. |
+| `shell` | boolean | `true` | Execute a command assertion through `sh -c`. |
+| `stdout`, `stderr` | string | unchecked | Exact command output. |
+| `should_fail` | boolean | `false` | Require a nonzero command exit. |
+| `services` | list | `[]` | Background services for command assertions only; agent assertions do not start them. |
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `env` | map | `{}` | Environment variables for this state. Missouri merges them over the project-level env, and a state variable of the same name wins. |
-| `transitions` | list of [Transition](#transition) | `[]` | The transitions out of this state. |
-| `assertions` | list of [Assertion](#assertion) | `[]` | The assertions that check this state. |
-| `entrypoint` | bool | `false` | When true, this state's fixture is a complete start point. A path can begin here, and a path that arrives here stops. |
-| `doc` | string | (none) | Prose that describes this state. `missouri docgen` renders it before the state's file tree. |
+A command assertion normally requires exit 0. With `should_fail`, any non-zero exit satisfies the exit condition, even with output checks. Non-empty exact output distinguishes the intended error from a missing program. See [error checks](how-to-check-errors.md).
 
-### Transition
+In a full run, source assertions precede the first transition, and target assertions follow each transition. Command assertions use the path's working directory; their writes can affect later steps. Agent assertions read the saved state directory, never the command's working directory. For ignored files or files accepted by comparators, they judge the saved content, not the new output. `--check-only` runs command assertions on fresh copies of saved states; agent assertions still use saved directories directly.
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | auto-generated (`statename[N]`) | A label for the output. |
-| `command` | string | **required** | The command to run. |
-| `shell` | bool | `true` | Run the command through `sh -c`. When false, missouri splits the command on whitespace. |
-| `target` | string | **required** | The relative path to the target state directory. |
-| `stdout` | string | (none) | The exact stdout to expect. Missouri checks it in every mode that runs the transition. |
-| `stderr` | string | (none) | The exact stderr to expect. Missouri checks it in every mode that runs the transition. |
-| `services` | list of [Service](#services) | `[]` | Background services to run during this transition. |
-| `network` | [NetworkConfig](#network-interception) | (none) | The network interception config. |
-| `comparators` | [Comparators](#comparators) | (none) | Change how missouri compares specific files, environment variables, or network requests. |
-| `doc` | string | (none) | Prose that describes this transition. `missouri docgen` renders it. |
+### Agent frontmatter
 
-### Assertion
+The evaluation file has optional YAML frontmatter followed by its prompt:
 
-Set `command` or `agent`, but not both.
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `model` | string | `sonnet` | Agent model. |
+| `max_cost_cents` | unsigned integer | absent | Dollar budget; `50` becomes `--max-budget-usd 0.50`. |
+| `max_turns` | unsigned integer | absent | Accepted but has no effect. |
+| `allowed_tools` | string list | `[]` | Additional tools beyond the defaults. |
+| `extra_args` | string list | `[]` | Additional agent CLI arguments. |
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | auto-generated | A label for the output. |
-| `command` | string | (none) | The command to run. Required unless you set `agent`. |
-| `agent` | string | (none) | The agent eval name. It matches `<config_dir>/<name>.md`. Conflicts with `command`. |
-| `shell` | bool | `true` | Run the command through `sh -c`. Applies to command assertions only. |
-| `stdout` | string | (none) | The exact stdout to expect. Applies to command assertions only. |
-| `stderr` | string | (none) | The exact stderr to expect. Applies to command assertions only. |
-| `should_fail` | bool | `false` | When true, the assertion passes if the command exits non-zero. Missouri still matches `stdout` and `stderr` when you set them. Applies to command assertions only. |
-| `services` | list of [Service](#services) | `[]` | Background services to run during this assertion. |
+The command is `claude`. Default tools are `Read`, `Glob`, `Grep`, and `Bash(missouri agent*)`. The agent writes `<state>/.missouri-verdict` through `missouri agent pass` or `missouri agent fail <details>`. A leftover verdict can fail the next file comparison or be reused when no new verdict is written. Without a verdict, the assertion fails. The [agent guide](how-to-use-agent-assertions.md) covers sign-in, cost, saved files, and cleanup.
+
+Paths execute concurrently, so an agent assertion must be on a last state reached by just one path. The agent's working directory is the saved state; write tools added through `allowed_tools` modify those saved files.
 
 ## Comparators
 
-A comparator changes how missouri compares a path, an environment variable, or a network request during a transition. Declare comparators under the `comparators` key on a transition.
+Comparators belong to one transition. Missing and extra files that are not ignored fail without invoking a file comparator. Otherwise, exit 0 means a match; a non-zero exit or missing comparator program fails. Diagnostics come from stderr. Comparator commands run through a shell with both arguments added at the end, such as `compare-result ACTUAL EXPECTED`. The [network comparator setting](#unsupported-settings) is unused.
 
-### File comparators (`comparators.files`)
+### Files
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `path` | string | **required** | A relative path. A trailing `/` means a directory subtree. |
-| `command` | string | (none) | A custom comparator command. Missouri passes two paths as arguments: actual, then expected. |
-| `ignore` | bool | `false` | Remove this path from the comparison. |
+`comparators.files` is a list:
 
-Set `command` or `ignore: true`. When an entry sets both, `ignore` wins
-and the command never runs.
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | required | Path relative to the state, such as `logs/run.log`. |
+| `command` | string | absent | Receives actual path, then expected path. |
+| `ignore` | boolean | `false` | Skip content and existence checks for the matching path. Overrides `command`. |
 
-### Env comparators (`comparators.env`)
+Each item must supply a comparator `command` or set `ignore: true`. With neither, validation succeeds, but the run tries to execute the actual file. A non-executable file fails with `Permission denied`. An executable file that exits 0 can pass even when its contents differ from the expected file.
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | **required** | The environment variable name. |
-| `command` | string | (none) | A custom comparator command. Missouri passes the two values as arguments. |
-| `ignore` | bool | `false` | Remove this environment variable from the comparison. |
+An exact filename matches that file. Patterns such as `*.log` do not expand. A trailing `/` uses a plain prefix match after removing the slash: `logs/` also matches `logs-summary.txt`, and `.git/` also matches `.gitignore` and `.github/`. A bare directory name matches its entry, not its contents. Use [ignore-file patterns](how-to-ignore-files.md) for folders and [custom comparisons](how-to-compare-changing-files.md) for partly variable files.
 
-### Network comparators (`comparators.network`)
+### Environment
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `path` | string | **required** | A URL path pattern, such as `"api.example.com/v1/messages"` or `"*.googleapis.com/**"`. |
-| `command` | string | (none) | A custom comparator command. |
-| `ignore` | bool | `false` | Remove the matching requests from the comparison. |
+`comparators.env` is a list:
 
-## Network interception
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | required | Variable name. |
+| `command` | string | absent | Receives source value, then target value. |
+| `ignore` | boolean | `false` | Exclude the variable. |
 
-Configure network interception on each transition under the `network` key. Missouri uses mitmdump, from mitmproxy, to intercept HTTP and HTTPS traffic. Each transition uses one mode.
-
-Replay mode replays traffic that you recorded earlier:
-
-```yaml
-network:
-  replay: recordings/worker.flow
-```
-
-Missouri resolves the `replay` path against the source state's `<config_dir>/` directory.
-
-Record mode captures the traffic during the transition:
-
-```yaml
-network:
-  record: true
-```
-
-Missouri writes each recorded flow to `<source_state>/<config_dir>/recordings/<transition_name>.flow`.
-
-When network interception is active, missouri sets these environment variables for the transition command:
-
-| Variable | Value |
-|----------|-------|
-| `HTTPS_PROXY` | `http://127.0.0.1:<port>` |
-| `HTTP_PROXY` | `http://127.0.0.1:<port>` |
-| `NODE_EXTRA_CA_CERTS` | `~/.mitmproxy/mitmproxy-ca-cert.pem` |
-
-mitmdump must be on PATH. Add `mitmproxy` to `packages`, or install it yourself.
+Comparison uses declared state environments after project inheritance, not variables exported by a command. It runs when the target environment is nonempty or the transition defines environment comparators. Source-only variables then fail as extra. Without either condition, environments are not compared.
 
 ## Services
 
-Attach a background service to a transition or to an assertion. A service is a long-running process. Missouri starts it before the command runs. Missouri then stops it after the command finishes, first with SIGTERM and then with SIGKILL.
+Services can belong to a transition or command assertion. They start before its command and stop afterward.
 
-```yaml
-services:
-  - command: "my-server --port 0"
-    shell: true                              # default: true
-    port_pattern: "Serving on port (\\d+)"   # regex with one capture group
-    ready: "curl -sf http://localhost:$PORT/health"
-```
+Cleanup sends SIGTERM to the service's process group, then SIGKILL if the service is still running.
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `command` | string | **required** | The command that starts the service. |
-| `shell` | bool | `true` | Run the command through `sh -c`. |
-| `port_pattern` | string | `listening.*:(\d+)` (runtime default) | A regex that reads the port number from stderr. It must hold exactly one capture group. Missouri applies the default at runtime, not in the config schema. Omit the field to use the default pattern. |
-| `ready` | string | (none) | A readiness check command. Missouri retries it with exponential backoff, from 100ms to 5s, up to 10 times. `$PORT` is set in the environment. |
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `command` | string | required | Service startup command. |
+| `shell` | boolean | `true` | Execute through `sh -c`. |
+| `port_pattern` | string | `listening.*:(\d+)` | Regex reading stderr; the first capture group supplies the port. |
+| `ready` | string | absent | Readiness command; up to ten attempts, with waits doubling from 100 milliseconds to a maximum of 5 seconds. |
 
-The service starts and prints its port to stderr. Missouri reads the port and sets these environment variables:
+The service must print a line matching `port_pattern` on stderr. stdout is not read. Without a matching stderr line, missouri can wait without limit. An early service exit fails the step.
 
-- With one service, `$PORT`.
-- With several services, `$PORT` holds the first service's port, and `$PORT_0`, `$PORT_1`, and so on hold each port in order.
+For one service, the port variable is `$PORT`. With multiple services, `$PORT` holds the first port, and `$PORT_0`, `$PORT_1`, and subsequent variables are also set in list order. `ready` runs through a shell in the working directory with `$PORT` set. Readiness retries do not impose a timeout on the command itself; bound network requests as in the [service guide](how-to-test-with-a-service.md).
 
-Missouri starts each service in its own process group, so cleanup can stop the whole process tree. Port detection times out after 30 seconds. If the service prints no matching line to stderr in that time, missouri stops the service and fails the step.
+## Files and command environment
 
-## Ignore patterns
+File comparison covers relative paths and bytes. It does not verify file modes, symbolic-link identity, or whether an expected directory became a file. The configuration directory is excluded.
 
-The file `<config_dir>/ignore`, for example `.missouri/ignore`, uses gitignore syntax. Its patterns remove paths from the filesystem comparison for every transition.
+`.missouri/ignore` in the project root uses gitignore patterns for the suite, including `*`, `**`, `!`, comments, and directory suffixes. Match paths relative to each state: `/logs/` matches its `logs` folder; `after/logs/` does not. Excluded files can be absent without failing the test. With `test_dir`, only `<test_dir>/.missouri/ignore` is read; an ignore file in the project root has no effect. See [ignoring files](how-to-ignore-files.md).
 
-```gitignore
-# .missouri/ignore
-*.log
-tmp/
-!important.log
-```
+Commands see declared variables and host PATH; shells can also set `PWD`, `SHLVL`, and `_`. HOME is not inherited. A transition uses its source state's `env` and `.missouri/bin`; an assertion uses its own state's. PATH starts with that state's `.missouri/bin`, then `<test_dir>/.missouri/bin` if it exists, otherwise the project root's `.missouri/bin`. Package paths precede host paths for shell execution; direct execution puts host paths before packages.
 
-The standard gitignore rules apply. A trailing `/` matches a directory. A `!` negates a pattern. A `**` matches across directory boundaries. A `#` starts a comment.
+A source `.missouri/dot-<name>` directory becomes `.<name>` in its temporary copy; `.gitkeep` files inside it are skipped. The target comparison does not restore this representation. For example, a created `.git/` must be excluded through the ignore file rather than represented by a target `dot-git` directory.
 
-When you set `test_dir`, missouri loads the ignore file from the test directory's config directory, for example `tests/.missouri/ignore`.
+## Packages and Docker
 
-## Shared bin directory
+`packages` requires Nix. The first run downloads the packages. An unknown package stops the run before any path with exit 2 and names the unknown attribute. Each run asks Nix for its current nixpkgs revision and uses that revision throughout the run. The configuration cannot pin a revision, so program versions can differ between machines or dates.
 
-Missouri prepends `<config_dir>/bin/` to PATH for every command. This works at two levels:
+The package backend warms its environment before the paths; if environment capture fails, it warns and uses individual `nix shell` calls. This fallback is slower. Environment capture requires `/usr/bin/env -0`. Apart from PATH, captured Nix variables are added only when the configuration has no value for that name. With a captured environment, commands run without Nix startup messages in their stderr or Nix cache writes under their HOME.
 
-- The project bin, `<root>/<config_dir>/bin/`, reaches every state and transition.
-- A state bin, `<state>/<config_dir>/bin/`, reaches that state's assertions and the transitions that start there.
+`docker: true` runs transitions in a container without network and refuses assertions, comparators, and services. Setup remains on the host. `MISSOURI_SANDBOX=preinstalled` disables both package and Docker backends and runs commands on the host. Host execution can access the user's files and network; a temporary copy is not a security boundary.
 
-The PATH order is state bin, then project bin, then the base PATH.
+## Workspaces
 
-When you set `test_dir`, missouri looks for the project bin in the test directory first. It then falls back to the root config directory.
+With `members`, each member uses its own project configuration, including setup. The workspace root's `env` and `setup` are ignored. Members run sequentially. A failed path gives exit 1 while later members still run; a member without states produces a discovery error and stops the command. The [CI guide](how-to-run-in-ci.md) checks each member's coverage separately.
 
-## Sandbox and packages
+## Recording and reports
 
-When the project config sets `packages`, missouri gets the packages from nixpkgs through `nix shell`. For each suite, missouri runs warm-up once before the paths run in parallel. During warm-up, missouri resolves the `nixpkgs` flake reference to a pinned commit hash. Parallel commands never read the flake registry. During warm-up, missouri runs `/usr/bin/env -0` inside one `nix shell` with the packages. If `/usr/bin/env` is missing or does not accept `-0`, Missouri cannot read the environment during warm-up. The warm-up step records the environment that `nix shell` gives a command. This environment puts the package directories first in `PATH`. It also includes any other variables that `nix shell` sets. During the run, missouri roots those store paths to prevent garbage collection from deleting them.
+`--record --run-id X` writes `.missouri/runs/X/`, with `results.json` and recordings at `path-N/step-N.cast`. Path and step numbers start at 0. Without a run ID, the name is a timestamp. `report` selects the name that sorts last, which is not necessarily the most recent custom ID. Git does not automatically ignore run recordings. Workspace mode ignores `--record` and writes no recordings.
 
-With this environment, each transition, assertion, and comparator command runs without its own `nix shell`. Each command sees the same `PATH` as a command inside `nix shell`. The command's stderr contains no messages from nix itself. Nix writes nothing to the cache under the command's `HOME`. If missouri cannot read the environment from warm-up, it prints a warning. In this case, missouri runs each command inside its own `nix shell`. This fallback takes more time. The warning names `MISSOURI_SANDBOX=preinstalled` as the way to skip nix when the packages are already on `PATH`.
+## Unsupported settings
 
-The `MISSOURI_SANDBOX` environment variable overrides the sandbox behavior:
+`comparators.network` is accepted but never used.
 
-| Value | Effect |
-|-------|--------|
-| `preinstalled` | Skip the nix shell. Assume that every package is already on PATH. Use this inside a nix derivation where the packages are `nativeCheckInputs`. |
+Do not use `network`: with current mitmproxy, the run waits indefinitely after starting `mitmdump`. Stopping the run leaves `mitmdump` running.
 
-Missouri exits with an error when `packages` is not empty, `nix` is not on PATH, and `MISSOURI_SANDBOX` is not `preinstalled`.
+`--keep-temp` and `-q` have no effect.
 
-## State graph model
+`-vv` and `-vvv` produce the same passing-step details as `-v`; neither adds further output.
 
-Missouri models a test suite as a directed graph. The states are the nodes, and the transitions are the edges.
+`serve` is not implemented.
 
-A state is a directory on disk. Its contents are a snapshot of the filesystem at one point in the test. Each state directory holds a `<config_dir>/missouri.yml` file that declares its outgoing transitions and its assertions.
+## Exit status and diagnostics
 
-A transition is a command that changes the filesystem from one state to another. Missouri runs the command in a temp copy of the source state. It then diffs the result against the expected target state.
+| Status | Meaning |
+| --- | --- |
+| 0 | Paths passed, or no paths were found. |
+| 1 | A path or setup failed. |
+| 2 | Usage, configuration, or graph error. |
 
-A root state has no inbound transitions. Test path enumeration starts at the root states.
-
-A terminal state has no outgoing transitions. Its config is empty, or it holds assertions only. A test path ends here.
-
-A test path is a walk through the graph from a root state. It ends at a terminal state, at a state that sets `entrypoint: true`, or at a cycle where every successor is already visited. Missouri enumerates every such path and runs the paths in parallel. A graph that branches (`A -> B` and `A -> C`) produces two paths.
-
-A chained path is a multi-step path such as `A -> B -> C`. Missouri carries the temp directory from one transition forward as the input to the next. It does not copy the intermediate state from disk again.
-
-Assertions run at the state boundaries. Full mode is the default. In Full mode, the source state's assertions run before the first transition, and the target state's assertions run after each transition. In CheckOnly mode, only the assertions run. Missouri skips the transitions and the filesystem comparison. In NoCheck mode, missouri skips the assertions.
-
-In workspace mode, set by a `members` list in the project config, missouri treats each member directory as its own project. It runs the members one after another and reports the results for each member.
+A project with no states exits 2. States with no paths give `no test paths found` and exit 0. `agent eval` also exits 2 for a missing evaluation file or agent executable. An unknown documentation page exits 1. See [failure diagnosis](how-to-diagnose-failures.md) for output limits and result inspection. No command updates expected files.

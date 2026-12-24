@@ -1,194 +1,59 @@
 <!-- metadata
-title: "What is Missouri?"
-description: "Why filesystem state graphs and how missouri's testing model works"
+title: "States, paths, and comparison"
+description: "Why saved directories and command paths make a test suite"
 type: explanation
 -->
 
-# What is Missouri?
+# States, paths, and comparison
 
-*Show-me-state: e2e testing as directed graphs of filesystem states.*
+A command-line program often leaves files behind. Its behavior includes which files it creates, what it changes, and what it leaves untouched. missouri makes those results visible as directories in the test suite.
 
-Missouri tests a CLI tool with one claim, repeated many times. A command
-run against this filesystem state produces that filesystem state. A state
-is a directory on disk, and a transition is a shell command.
+A state holds the expected files at one point. A transition names a command and the state its result must match. It claims that the command exits 0 and produces those files.
 
-## States and transitions
+Each path starts from a root, a state without incoming transitions, or an explicit entrypoint. missouri copies that state's files into a temporary directory. Paths run at the same time, with separate copies.
 
-A state is a directory. It holds the exact files that must exist at that
-point in the test. A transition is a command. Missouri runs the command
-against a copy of the source state, then compares the directory the
-command leaves against the target state directory with a recursive diff.
-An extra file, a missing file, or a content mismatch is a failure.
+## Why save directories?
 
-There is no assertion language. The expected state is the directory.
+Saved directories make expectations available for inspection without executing test code. These saved test inputs and expectations are often called fixtures. A reviewer can compare a configuration file before and after a command, or see that a generated file is missing from the expected result. A change to the saved files changes the test's claim.
 
-## Why directed graphs
+This suits tools that initialize projects, edit configuration, or generate documents. It complements unit tests: a unit test can explain which function is wrong, while a directory comparison shows that the assembled command produced the wrong result.
 
-A linear test runs state A, then state B, then state C. That works for a
-simple sequence. A CLI tool does not stay in one sequence. Several
-commands can apply to the same start state, and several follow-up
-commands can be worth testing after one of them runs. The result is a
-directed graph.
+The expected directory is not an automatic record of acceptable behavior. Copying a failing result into the fixture can preserve a defect. The intended behavior must decide which side of a mismatch needs repair.
 
-Missouri models the graph directly. Each state directory holds a
-`.missouri/missouri.yml` file that declares its transitions. A transition
-names the command to run and the state directory that the result must
-match. A state can have several outgoing transitions. This is branching.
-Several states can also point at the same target. This is convergence.
+## A graph describes the cases
 
-Define the initial state once, however many test paths share it. To add a
-test scenario, add a directory and a transition. The existing states do
-not change. The directory tree is the test suite. Walk the tree to see
-every state that the tool under test can produce.
+One source can lead to several outcomes. An initialized project might accept an edit or a delete command. Branching lets those cases share the saved starting state while running independently. Several paths can also reach the same expected result.
 
-## State discovery
+In a chain, such as `clean → built → extended`, the second command receives what the first command actually produced. Comparing the intermediate result does not replace it with the saved `built` directory. That distinction matters when an earlier command leaves something the later command uses.
 
-Missouri finds the graph by walking the filesystem. Any subdirectory that
-holds a `.missouri/missouri.yml` file is a state. The project root's
-`missouri.yml` file is not a state. It is the project-level config, and it
-holds environment variables, setup commands, and sandbox settings. The
-project can also keep this file at `.missouri/missouri.yml`.
+An entrypoint changes the claim. It starts a new path from a saved fixture, so a path that ends at that boundary no longer proves the whole sequence. This can reduce repeated setup, but it also reduces the sequence being tested.
 
-Discovery is recursive. A state can sit at any depth below the root.
-Missouri skips hidden directories, which are the ones that start with `.`.
-Missouri builds the graph in these phases:
+The state directories alone do not establish coverage. The executable paths do. A state on no path is skipped without a message, and a transition back to a visited state does not run. The [configuration reference](config-format.md#state-fields) defines these boundaries; the [cases guide](how-to-add-cases.md) verifies the paths after an edit.
 
-1. Collect. Find every directory that holds `.missouri/missouri.yml`.
-2. Build nodes. Parse each config and assign a state ID. Merge the
-   environment variables. The project environment is the base, and the
-   state environment overrides it.
-3. Resolve edges. Resolve each transition's relative `target` path to a
-   state ID. This builds the adjacency list.
-4. Resolve assertions. Attach each assertion command to its state.
+## Files and assertions answer different questions
 
-A root state has no inbound transitions. Path enumeration starts from the
-root states. Missouri walks the graph with depth-first search and finds
-every simple path from each root. A simple path visits no state twice.
-Each path runs as an independent test.
+Directory comparison checks the result left on disk. An assertion can ask a different question, such as whether a query prints the expected value or whether an invalid invocation gives its intended error. These checks can share the same state without repeating the command that created it.
 
-## How paths run
+A command assertion in a normal run checks the actual command result. An assertion-only run checks saved files. Passing the second does not prove that the program can produce those files. Conversely, skipping assertions can leave a valid file tree with an incorrect query response.
 
-Missouri runs each test path one step at a time:
+Read-only assertions keep these responsibilities separate. A command assertion that writes a file can change the input to the next transition. An agent assertion runs against the saved state and always leaves its verdict file there; added write tools can alter the expected files too.
 
-1. Copy to the temp directory. Missouri copies the source state's files
-   into a fresh temp directory. It excludes the `.missouri/` config
-   directory from the copy. It restores each `dot-<name>/` directory
-   inside `.missouri/` as `.<name>/` in the temp directory. This lets a
-   fixture carry dotfile state such as `.git/`, which git cannot track
-   directly.
+## Comparison has a boundary
 
-2. Run the command. Missouri runs the transition's shell command inside
-   the temp directory. It calls `env_clear`, then sets the declared
-   environment variables, then builds a PATH. The command sees only what
-   the config declares.
+File bytes are a useful default when the result should be stable. They are less useful for timestamps or generated identifiers. Ignoring the whole file discards meaningful differences along with the changing field. A comparator can instead remove that field from both inputs and compare what remains.
 
-3. Diff the result. Missouri compares the temp directory against the
-   target state directory. It walks both trees and excludes the
-   `.missouri/` directory from both sides. The project-level ignore
-   patterns in `.missouri/ignore` remove more files from the comparison.
-   These patterns use gitignore syntax. Missouri compares each file
-   byte-for-byte. An extra file, a missing file, or a content mismatch is
-   a failure.
+The comparison is not a full filesystem-equivalence test. Permissions and symbolic-link identity need separate checks. Nor does declaring environment variables observe exports inside the child process: missouri compares configuration values, not the shell's changing state. The [reference](config-format.md#files-and-command-environment) specifies what is covered.
 
-4. Chain forward. Missouri carries the temp directory forward when the
-   path has more steps. The command has already changed that directory,
-   and it becomes the working directory for the next transition.
+## Reproducibility is not isolation
 
-Missouri runs the paths in parallel with rayon. Each path gets its own
-temp directory, so the paths share no mutable state.
+Temporary directories keep separate paths' working files apart. Clearing most environment variables makes dependencies more explicit. Neither prevents a host command from reaching other files or the network, and a shared service or an agent verdict can still be shared mutable state.
 
-## Why `env_clear`
+The host PATH also remains a dependency. A command name can resolve to an older installed binary, even after a build succeeds. A wrapper that names the build output connects the test to the source under review. Variables come from the configuration; missouri does not inherit them from CI.
 
-Every command starts with `env_clear()`. The process inherits nothing from
-the host environment, so it gets no `HOME`, no `LANG`, and no `EDITOR`.
-Environment variables come from three sources only. The first is the
-project-level `env` config. The second is the state-level `env` config,
-which overrides the project level. The third is `PATH`, which Missouri
-builds from the state's `bin/` directory, then the project's `bin/`
-directory, then the system paths.
+## Judgment has a different role
 
-A test can pass because `$TERM` is set on your machine, then fail in CI.
-`env_clear` forces the test config to declare every variable that the
-test needs.
+An exact output check gives a repeatable answer to a narrow question. An agent can judge a broader requirement, such as whether instructions explain enough for their reader, but its judgment can differ between runs with unchanged files. It also introduces sign-in, cost, and verdict-file handling.
 
-## What gets compared, what doesn't
+The saved state that the agent reads equals the new output only for files compared byte for byte. If a file is ignored or accepted by a comparator, the judgment concerns its saved version, not what the command produced. An agent assertion can assess a saved document, but it cannot validate new wording that the file comparison lets change.
 
-**Compared by default:**
-- Every file and directory in both trees. The actual tree is the temp
-  directory after the command. The expected tree is the target state
-  directory.
-- File contents, byte-for-byte.
-- An extra file in the actual tree is a failure.
-- A file that is in the expected tree but not the actual tree is a
-  failure.
-- A content mismatch is a failure. Missouri prints the diff.
-
-**Excluded automatically:**
-- The `.missouri/` config directory on both sides.
-- Every file that matches a pattern in `.missouri/ignore`. This file uses
-  gitignore syntax, such as `*.log` and `__pycache__/`.
-
-**Excluded per transition:**
-- A file comparator with `ignore: true` skips one path.
-- A directory comparator, which ends in `/`, skips a whole subtree.
-
-**Custom comparison:**
-- A file comparator with a `command` runs that command. Missouri passes
-  the actual path and the expected path as arguments. Exit code 0 means
-  the files match.
-- An environment variable comparator works the same way.
-- A network comparator matches HTTP requests. Use it on a transition that
-  intercepts traffic with mitmproxy.
-
-**Environment variables:**
-- Missouri compares them only when the target state declares `env`, or
-  when the transition declares environment comparators. It skips the
-  comparison when the target state has no `env` config.
-
-**Stdout and stderr:**
-- Missouri compares them only when the transition config or the assertion
-  config sets `stdout` or `stderr`. The comparison is an exact string
-  match.
-
-## Assertions beyond filesystem state
-
-Some properties do not appear as files on disk. A state's
-`.missouri/missouri.yml` can declare `assertions` for these properties. An
-assertion is a shell command. It runs against the state's files, and its
-exit code decides whether it passes. An assertion can also declare an
-expected `stdout` and `stderr` for an exact match. Set `should_fail: true`
-to require a non-zero exit code.
-
-An assertion runs *inside* a temp copy of the state, so it cannot change
-the fixture. Use an assertion to verify a computed property. For example:
-does `jq` parse this file, does this command print the expected output, or
-does this config file hold the right key.
-
-## How missouri relates to other test approaches
-
-Unit tests verify one function at a time. Missouri does not replace them.
-It tests the assembled tool from the outside.
-
-An integration test harness is a Rust test that calls your CLI binary. It
-works, but it moves the fixture setup into code, and the fixture becomes
-whatever the test function builds at runtime. Missouri keeps its fixtures
-as real directories. You can read, copy, and diff them outside any test
-framework.
-
-Snapshot testing captures output and compares it against a stored
-snapshot. Missouri is a form of snapshot testing. Its snapshot is a whole
-directory tree, and the transitions between snapshots are part of the
-model.
-
-A Docker-based e2e test gives you isolation, but a container costs time,
-and a container does not model a state graph well. Missouri gets its
-isolation from temp directories and `env_clear`, which is cheaper and
-needs no container runtime. Each command gets programs from nixpkgs
-through a `packages` list. With `docker: true`, each command runs inside
-a Docker container.
-
-## Getting started
-
-Read [Getting Started](getting-started.md) for the setup steps and
-a walkthrough of your first test. Read
-[CLI Reference](cli-reference.md) for the CLI commands.
+Use deterministic checks for properties you can specify precisely. Reserve judgment for the remaining requirement, with a prompt that states what would fail. The [agent guide](how-to-use-agent-assertions.md) describes the execution limits.
