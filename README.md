@@ -1,24 +1,50 @@
 # missouri
 
-> Show-me state. End-to-end testing as directed graphs of filesystem
-> states.
+missouri tests command-line programs by comparing the files a command produces with a saved directory. Connect commands into paths to test sequences and alternative outcomes.
 
-Missouri tests a CLI tool by modeling its behavior as a directed graph of
-filesystem states. A state is a directory. It holds the exact files that
-must exist at that point in the test. A transition is a shell command.
-Missouri runs the command, then compares the resulting directory against
-the target state directory, byte for byte.
+## Highlights
 
-There is no assertion language. The expected state is the directory.
+- Keep expected files in their own folders in the repository.
+- Check command success or failure, exact output, and file contents.
+- Run independent paths in temporary directories. Host commands retain access to your files and network; use trusted programs and fixtures.
 
-## How it works
+## Installation
 
-A test suite is a set of directories, and each directory is a state. Each
-state's `.missouri/missouri.yml` declares its transitions. A transition
-names a command to run and the state directory that the filesystem must
-match after the command. Missouri finds every path through the graph,
-runs each path in a temp directory with a cleared environment, and diffs
-the result against the target.
+The command is `missouri`, whichever package you install.
+
+| Package manager | Package | Command |
+| --- | --- | --- |
+| Homebrew | cjohnhanson/tap/missouri | `brew install cjohnhanson/tap/missouri` |
+| Cargo | missouri | `cargo install --locked missouri` |
+| uv | msri | `uv tool install msri` |
+| npm | @cjohnhanson/msri | `npm install -g @cjohnhanson/msri` |
+
+[Releases](https://github.com/cjohnhanson/missouri/releases) also provide prebuilt archives for macOS and Linux on Intel and ARM, and `.deb` files for amd64 and arm64. Cargo installation requires Rust 1.88 or newer and a C compiler.
+
+Archives include the executable, man pages, README, and license. There is no Windows build.
+
+On Debian or Ubuntu, pass the downloaded `.deb` file to `sudo dpkg -i`.
+
+To run without a persistent installation, use either command:
+
+```sh
+uvx msri run
+npx @cjohnhanson/msri run
+```
+
+To build from source:
+
+```sh
+git clone https://github.com/cjohnhanson/missouri
+cd missouri
+cargo build --release
+./target/release/missouri --version
+```
+
+## Example
+
+This suite has a starting state, `clean`, and an expected state, `built`.
+No project configuration file is needed; `built/.missouri/missouri.yml` can be empty.
 
 ```text
 clean/                  # starting state (empty project)
@@ -39,134 +65,21 @@ PASS clean → built [..]
 
 ```
 
-Each `[..]` in the output stands for a duration, which differs on every
-run.
-
-A state can have several outgoing transitions, which is branching, and
-several states can point at the same target, which is convergence. The
-directory tree is the test suite.
-
-## Isolation
-
-Every command runs with `env_clear()`. The process inherits no
-environment variable from the host. Declare every variable a test needs
-in the test config. The test then behaves the same on your machine and in
-CI.
-
-A `packages` list gives each command programs from nixpkgs. With
-`docker: true`, missouri runs a command inside a Docker container.
-
-## Beyond filesystem diffs
-
-A state can also declare assertions. An assertion is a shell command, and
-its exit code and output decide whether it passes. A transition can
-declare a custom comparator for a file that a byte-for-byte diff reads
-wrong, and a background service for a command that needs a server
-running. An agent assertion hands a judgment call to an LLM.
-
-## Install
-
-The command is `missouri`, whichever package you install.
-
-**[Archives of precompiled binaries are available for macOS and
-Linux.](https://github.com/cjohnhanson/missouri/releases)** The Linux
-binaries are static executables. Each archive holds the binary, its man
-pages, the README and the licence. There is no Windows build.
-
-| Package manager | Package | Command |
-| --- | --- | --- |
-| [Homebrew](https://brew.sh) | [cjohnhanson/tap/missouri](https://github.com/cjohnhanson/homebrew-tap) | `brew install cjohnhanson/tap/missouri` |
-| [Cargo](https://doc.rust-lang.org/cargo/) | [missouri](https://crates.io/crates/missouri) | `cargo install --locked missouri` |
-| [uv](https://docs.astral.sh/uv/) | [msri](https://pypi.org/project/msri/) | `uv tool install msri` |
-| [npm](https://www.npmjs.com) | [@cjohnhanson/msri](https://www.npmjs.com/package/@cjohnhanson/msri) | `npm install -g @cjohnhanson/msri` |
-
-On Debian or Ubuntu, download the `.deb` from the [releases
-page](https://github.com/cjohnhanson/missouri/releases) and install it:
-
-```sh
-wget https://github.com/cjohnhanson/missouri/releases/download/v0.2.3/missouri_0.2.3-1_amd64.deb
-sudo dpkg -i missouri_0.2.3-1_amd64.deb
-```
-
-To run it once without installing anything:
-
-```sh
-uvx msri run
-npx @cjohnhanson/msri run
-```
-
-### Building
-
-missouri is written in Rust, so you need a [Rust
-installation](https://www.rust-lang.org/) to compile it. missouri
-compiles with Rust 1.88 or newer. A C compiler is needed as well, which
-`aws-lc-sys` uses for its cryptography.
-
-To build missouri:
-
-```sh
-git clone https://github.com/cjohnhanson/missouri
-cd missouri
-cargo build --release
-./target/release/missouri --version
-```
-
-## Usage
-
-```console
-$ missouri --help
-Show-me-state: e2e testing as directed graphs of filesystem states
-
-Every command takes `-h` or `--help`. `-V` and `--version` work at the
-top level only, as `missouri --version`; a subcommand refuses them.
-
-Usage: missouri [OPTIONS] <COMMAND>
-
-Commands:
-  run       Run all test paths
-  list      List states, transitions, or test paths
-  validate  Validate missouri.yml files without running
-  init      Initialize a new missouri project
-  state     Manage states
-  report    Generate a report from recorded runs
-  serve     Serve an HTML report locally (not implemented yet)
-  docs      Browse bundled documentation
-  docgen    Generate documentation from test suites
-  agent     Agent evaluation commands
-  help      Print this message or the help of the given subcommand(s)
-
-Options:
-  -C <DIRECTORY>
-          Change to this directory before doing anything
-
-      --config-dir <CONFIG_DIR>
-          Name of the config directory
-          
-          [default: .missouri]
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-  -V, --version
-          Print version
-
-```
+`[..]` represents elapsed time. Changing the expected file to `goodbye` makes this test fail.
 
 ## Documentation
 
-- [What is Missouri?](docs/what-is-missouri.md). The testing model, why graphs, and how a path runs.
-- [Getting Started](docs/getting-started.md). A walkthrough of a first test suite.
-- [Writing Tests](docs/writing-tests.md). Transitions, assertions, comparators, and services.
-- [CLI Reference](docs/cli-reference.md). Every command and flag.
-- [Configuration format](docs/config-format.md). Every config field.
+- [Getting started](https://missouri.eng.rip/getting-started/): build a first suite.
+- [States and paths](https://missouri.eng.rip/what-is-missouri/): understand the testing model.
+- [Test-writing guides](https://missouri.eng.rip/writing-tests/): test local builds, add cases, compare changing output, use services and agent checks, diagnose failures, and run in CI.
+- [Configuration](https://missouri.eng.rip/config-format/): look up fields and limits.
+- [CLI reference](https://missouri.eng.rip/cli-reference/): look up commands.
 
-## Related
+`missouri docs` lists the pages bundled with the installed program. `missouri docs writing-tests` prints the guide index in a terminal.
 
-- [tisket](https://github.com/cjohnhanson/tisket). An issue tracker. Markdown issues with YAML frontmatter, in the repository.
-- [zettel](https://github.com/cjohnhanson/zettel). Zettelkasten notes for a repository.
-- [almanac](https://github.com/cjohnhanson/almanac). An agent skill index over pluggable sources.
-- [gaff](https://github.com/cjohnhanson/gaff). A context-lifecycle handler for coding agents.
-- [mdstore](https://github.com/cjohnhanson/mdstore). The frontmattered markdown library that tisket, zettel, and almanac store documents with.
+## Contributing
+
+Read `CONTRIBUTING.md` in the repository for development checks and the pull-request process.
 
 ## License
 

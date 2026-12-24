@@ -1,5 +1,15 @@
-  getting-started      Create your first state graph test suite
-  writing-tests        How to model tests as state graphs with transitions, assertions, and services
-  cli-reference        Every command, argument, and flag of the missouri binary, generated from its definition
-  config-format        The missouri.yml fields, comparators, services, ignore file, bin directory, sandbox, and state graph model
-  what-is-missouri     Why filesystem state graphs and how missouri's testing model works
+  getting-started               Create a suite, observe a failure, and verify the repair
+  how-to-add-cases              Add a command sequence or an alternative outcome
+  how-to-check-errors           Require a failing command and its intended error message
+  how-to-check-output           Require stdout or stderr without losing the command exit status
+  how-to-compare-changing-files Ignore a timestamp while checking the rest of a JSON file
+  how-to-diagnose-failures      Find a failure, inspect its result, and verify a repair
+  how-to-ignore-files           Exclude untested files while checking neighboring output
+  how-to-run-in-ci              Make failed or empty suites stop a GitHub Actions job
+  how-to-test-a-local-build     Run the executable built from the current source
+  how-to-test-with-a-service    Start a loopback server and wait for it before testing
+  how-to-use-agent-assertions   Configure a judgment check and remove stale verdicts before a run
+  cli-reference                 Every command, argument, and flag of the missouri binary, generated from its definition
+  config-format                 Configuration fields, paths, defaults, and limits
+  writing-tests                 Find guides for builds, cases, comparisons, diagnosis, and CI
+  what-is-missouri              Why saved directories and command paths make a test suite

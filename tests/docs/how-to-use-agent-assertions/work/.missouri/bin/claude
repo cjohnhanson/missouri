@@ -1,0 +1,4 @@
+#!/bin/sh
+# Protocol double: no provider request or judgment.
+cat >/dev/null || exit 1
+missouri agent pass

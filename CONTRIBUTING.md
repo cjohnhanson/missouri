@@ -2,8 +2,7 @@
 
 ## Use of AI
 
-Say in the pull request when a coding assistant wrote part of the
-change. Be able to explain the change in your own words, and write your
+Be able to explain the change in your own words, and write your
 own comments on the pull request. A pull request the author cannot
 explain is closed.
 
@@ -19,7 +18,8 @@ cargo test --workspace --all-features
 Some tests need other programs on `PATH`: `node` for the npm wrapper,
 and `nix` for the illinois scenarios, which skip without it.
 The docs test needs a POSIX shell and these tools on `PATH`: `sh`,
-`env`, `sed`, `mktemp`, `cat`, `printenv` and `pwd`.
+`env`, `sed`, `mktemp`, `cat`, `printenv`, `pwd`, `rm`, `mkdir`, `dirname`,
+`grep`, `cc`, `jq`, `python3`, `curl` and `chmod`.
 
 ## Before a large change
 
@@ -139,8 +139,8 @@ and diataxis. They read `README.md` and `docs/` and fail when:
   `missouri` as a word.
 - The README has a second level-1 heading or no paragraph before its
   first section.
-- The README has no `## Install` section or does not end with
-  `## License`.
+- The README has no `## Install` or `## Installation` section, or does
+  not end with `## License`.
 - A link to a file or heading in the repository is broken.
 - `typos` finds a misspelling.
 
